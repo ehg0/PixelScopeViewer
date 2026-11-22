@@ -2,6 +2,7 @@
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from PixelScopeViewer.core.constants import MAX_ZOOM_SCALE, MIN_ZOOM_SCALE, ZOOM_STEP
 from PixelScopeViewer.ui.viewer.widgets.image_nav import ImageNavBar
@@ -94,12 +95,34 @@ def create_menus(viewer):
     viewer.img_menu = menubar.addMenu("画像")
     viewer.image_list.setup_menu()
 
-    # メニューバーの右端に画像送り（◀ 番号 ▶）を置く。画像の表示エリアを狭めないよう、メニューバーの行の空きを使う
-    viewer.image_nav = ImageNavBar(
-        viewer.prev_image_action, viewer.next_image_action, lambda: viewer.image_label.setFocus(), menubar
-    )
+    # タイル比較モードのページ送り。1 枚表示では無効にして、PageUp / PageDown を画像の scroll に使う
+    viewer.next_page_action = QAction("次のページ", viewer, shortcut="PgDown")
+    viewer.next_page_action.setShortcutContext(Qt.WindowShortcut)
+    viewer.next_page_action.triggered.connect(lambda: viewer.tiles.step_page(1))
+    viewer.addAction(viewer.next_page_action)
+    viewer.prev_page_action = QAction("前のページ", viewer, shortcut="PgUp")
+    viewer.prev_page_action.setShortcutContext(Qt.WindowShortcut)
+    viewer.prev_page_action.triggered.connect(lambda: viewer.tiles.step_page(-1))
+    viewer.addAction(viewer.prev_page_action)
+
+    # メニューバーの右端にページ送り（タイル比較モードだけ）と画像送り（◀ 番号 ▶）を置く。
+    # 画像の表示エリアを狭めないよう、メニューバーの行の空きを使う
+    corner = QWidget(menubar)
+    corner_layout = QHBoxLayout(corner)
+    corner_layout.setContentsMargins(0, 0, 0, 0)
+    corner_layout.setSpacing(12)
+
+    def focus_image():
+        viewer.image_label.setFocus()
+
+    viewer.page_nav = ImageNavBar(viewer.prev_page_action, viewer.next_page_action, focus_image, prefix="P")
+    viewer.page_nav.jump_requested.connect(lambda i: viewer.tiles.go_to_page(i))
+    viewer.page_nav.setVisible(False)
+    viewer.image_nav = ImageNavBar(viewer.prev_image_action, viewer.next_image_action, focus_image)
     viewer.image_nav.jump_requested.connect(viewer.image_list.go_to)
-    menubar.setCornerWidget(viewer.image_nav, Qt.TopRightCorner)
+    corner_layout.addWidget(viewer.page_nav)
+    corner_layout.addWidget(viewer.image_nav)
+    menubar.setCornerWidget(corner, Qt.TopRightCorner)
     viewer.image_list.update_menu()
 
     view_menu = menubar.addMenu("表示")
@@ -127,6 +150,9 @@ def create_menus(viewer):
     viewer.tile_register_action.triggered.connect(lambda: viewer.show_tile_register_dialog())
     viewer.addAction(viewer.tile_register_action)
     analysis.addAction(viewer.tile_register_action)
+    analysis.addAction(viewer.next_page_action)
+    analysis.addAction(viewer.prev_page_action)
+    viewer.update_tile_actions()
 
     help_menu = menubar.addMenu("ヘルプ")
     help_menu.addAction(QAction("ヘルプ / ショートカット", viewer, triggered=viewer.help_dialog.show))

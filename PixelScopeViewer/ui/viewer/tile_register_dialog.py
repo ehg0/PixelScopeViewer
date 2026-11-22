@@ -4,8 +4,8 @@ import json
 from copy import deepcopy
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, Qt
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QMimeData, Qt, QTimer
+from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -24,16 +24,28 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from PixelScopeViewer.core.tile_layout import Cell, TileLayout
+from PixelScopeViewer.core.tile_layout import Cell, TileLayout, TilePages
 from PixelScopeViewer.ui.common import defaults, theme
 
 IMAGE_IDS_MIME = "application/x-pixelscope-image-ids"
 _ID_ROLE = Qt.UserRole
+# 行番号を付ける前の表示名
+_NAME_ROLE = Qt.UserRole + 1
+_BLANK_TEXT = "（空き）"
 
 
-def _item(img: dict) -> QListWidgetItem:
-    item = QListWidgetItem(Path(img["path"]).name)
+def _item(img: dict | None) -> QListWidgetItem:
+    """画像の行を作る。img が None の場合は空きの行（id は None）。"""
+    if img is None:
+        item = QListWidgetItem(_BLANK_TEXT)
+        item.setData(_NAME_ROLE, _BLANK_TEXT)
+        item.setForeground(QColor(theme.TEXT_MUTED_COLOR))
+        item.setToolTip("空き：この表示位置ではタイルを空欄にする")
+        return item
+    name = Path(img["path"]).name
+    item = QListWidgetItem(name)
     item.setData(_ID_ROLE, img["id"])
+    item.setData(_NAME_ROLE, name)
     item.setToolTip(img["path"])
     thumb = img.get("thumbnail_pixmap")
     if thumb is not None:
@@ -64,7 +76,10 @@ class _ImageSourceList(QListWidget):
 
 
 class _CellList(QListWidget):
-    """マスの登録リスト。画像一覧からの drop で追加し、drag で並べ替え、Delete キーで削除する。"""
+    """マスの登録リスト。画像一覧からの drop で追加し、drag で並べ替え、Delete キーで削除する。
+
+    各行の先頭に表示位置の番号（1 始まり）を付ける。空きは「（空き）」の行で表す。
+    """
 
     def __init__(self, images_by_id: dict[int, dict], parent=None):
         super().__init__(parent)
@@ -73,14 +88,38 @@ class _CellList(QListWidget):
         self.setDragDropMode(QAbstractItemView.DragDrop)
         self.setDefaultDropAction(Qt.MoveAction)
         self.setAcceptDrops(True)
+        # drag での移動は行を足した後にデータが入るため、番号は event loop に戻ってから振り直す
+        self._renumber_timer = QTimer(self)
+        self._renumber_timer.setSingleShot(True)
+        self._renumber_timer.setInterval(0)
+        self._renumber_timer.timeout.connect(self.renumber)
+        for sig in (self.model().rowsInserted, self.model().rowsRemoved, self.model().rowsMoved):
+            sig.connect(self._renumber_timer.start)
 
-    def set_ids(self, image_ids: list[int]):
+    def set_ids(self, image_ids: list[int | None]):
         self.clear()
         for image_id in image_ids:
-            self.addItem(_item(self._images_by_id[image_id]))
+            self.addItem(_item(self._images_by_id[image_id] if image_id is not None else None))
+        self.renumber()
 
-    def ids(self) -> list[int]:
+    def ids(self) -> list[int | None]:
         return _ids_of(self.item(i) for i in range(self.count()))
+
+    def image_count(self) -> int:
+        """空きを除いた画像の数。"""
+        return sum(1 for i in self.ids() if i is not None)
+
+    def renumber(self):
+        for i in range(self.count()):
+            item = self.item(i)
+            text = f"{i + 1}. {item.data(_NAME_ROLE)}"
+            if item.text() != text:
+                item.setText(text)
+
+    def insert_blank(self):
+        """選択中の最初の行の前に空きを入れる。選択がない場合は末尾に入れる。"""
+        rows = sorted(self.row(item) for item in self.selectedItems())
+        self.insertItem(rows[0] if rows else self.count(), _item(None))
 
     def remove_selected(self):
         for item in self.selectedItems():
@@ -122,22 +161,22 @@ class _CellList(QListWidget):
 
 
 class TileRegisterDialog(QDialog):
-    """グリッドの大きさと、各マスに登録する画像（n / b で送る順）を決める dialog。
+    """ページごとのグリッドの大きさと、各マスに登録する画像（n / b で送る順）を決める dialog。
 
-    渡された TileLayout の copy を編集し、OK で result_layout に入れる。
+    渡された TilePages の copy を編集し、OK で result_pages に入れる（表示するのは選んでいたページ）。
     グリッドから外れたマスの登録は残し、その数を警告として表示する。
     """
 
-    def __init__(self, parent, images: list[dict], layout: TileLayout):
+    def __init__(self, parent, images: list[dict], pages: TilePages):
         super().__init__(parent)
         self.setWindowTitle("タイルへの画像登録")
         self.resize(*defaults.TILE_REGISTER_DIALOG_SIZE)
-        self._layout = deepcopy(layout)
+        self._pages = deepcopy(pages)
         self._images_by_id = {img["id"]: img for img in images}
         # 閉じた画像の id は登録から外す
-        self._layout.retain_images(self._images_by_id)
+        self._pages.retain_images(self._images_by_id)
         self._cells: dict[Cell, tuple[QGroupBox, _CellList]] = {}
-        self.result_layout: TileLayout | None = None
+        self.result_pages: TilePages | None = None
 
         root = QVBoxLayout(self)
         splitter = QSplitter(Qt.Horizontal)
@@ -157,6 +196,20 @@ class TileRegisterDialog(QDialog):
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
+        top.addWidget(QLabel("ページ:"))
+        self.page_combo = QComboBox()
+        self.page_combo.setMinimumContentsLength(12)
+        self.page_combo.currentIndexChanged.connect(self._on_page_changed)
+        top.addWidget(self.page_combo)
+        self.add_page_btn = QPushButton("追加")
+        self.add_page_btn.setToolTip("今のページと同じグリッドの空のページを末尾に追加")
+        self.add_page_btn.clicked.connect(self._add_page)
+        top.addWidget(self.add_page_btn)
+        self.remove_page_btn = QPushButton("削除")
+        self.remove_page_btn.setToolTip("このページを削除")
+        self.remove_page_btn.clicked.connect(self._remove_page)
+        top.addWidget(self.remove_page_btn)
+        top.addSpacing(16)
         top.addWidget(QLabel("グリッド:"))
         self.grid_combo = QComboBox()
         for rows, cols in defaults.TILE_GRID_SIZES:
@@ -166,7 +219,7 @@ class TileRegisterDialog(QDialog):
         top.addWidget(self.grid_combo)
         top.addStretch()
         self.clear_all_btn = QPushButton("全リセット")
-        self.clear_all_btn.setToolTip("全タイルの登録を消す")
+        self.clear_all_btn.setToolTip("このページの全タイルの登録を消す")
         self.clear_all_btn.clicked.connect(self._clear_all)
         top.addWidget(self.clear_all_btn)
         right_layout.addLayout(top)
@@ -186,7 +239,10 @@ class TileRegisterDialog(QDialog):
         hidden_row.addStretch()
         right_layout.addLayout(hidden_row)
 
-        hint = QLabel("タイル内は drag で並べ替え、Delete キーで選んだ画像を外します。n / b で上から順に送ります。")
+        hint = QLabel(
+            "タイル内は drag で並べ替え、Delete キーで選んだ行を外します。n / b で上から順に送ります。"
+            "「（空き）」の位置ではタイルを空欄にします。"
+        )
         hint.setStyleSheet(f"color: {theme.TEXT_HINT_COLOR};")
         right_layout.addWidget(hint)
         splitter.addWidget(right)
@@ -197,7 +253,13 @@ class TileRegisterDialog(QDialog):
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
 
+        self._update_page_combo()
         self._build_cells()
+
+    @property
+    def _layout(self) -> TileLayout:
+        """編集中のページ。"""
+        return self._pages.current
 
     def grid_index(self, rows: int, cols: int) -> int:
         """グリッドの選択肢の index を返す。ない場合は -1。"""
@@ -220,10 +282,16 @@ class TileRegisterDialog(QDialog):
             cell_list.model().rowsInserted.connect(self._update_titles)
             cell_list.model().rowsRemoved.connect(self._update_titles)
             box_layout.addWidget(cell_list)
+            btn_row = QHBoxLayout()
+            blank_btn = QPushButton("空きを挿入")
+            blank_btn.setToolTip("選択中の行の前（選択がなければ末尾）に空きを入れる")
+            blank_btn.clicked.connect(cell_list.insert_blank)
+            btn_row.addWidget(blank_btn)
             reset_btn = QPushButton("リセット")
             reset_btn.setToolTip("このタイルの登録を消す")
             reset_btn.clicked.connect(cell_list.clear)
-            box_layout.addWidget(reset_btn)
+            btn_row.addWidget(reset_btn)
+            box_layout.addLayout(btn_row)
             self.cell_grid.addWidget(box, *cell)
             self._cells[cell] = (box, cell_list)
         for r in range(layout.max_rows):
@@ -235,7 +303,7 @@ class TileRegisterDialog(QDialog):
 
     def _update_titles(self, *_):
         for cell, (box, cell_list) in self._cells.items():
-            box.setTitle(f"T{self._layout.tile_number(cell)}（{cell_list.count()} 枚）")
+            box.setTitle(f"T{self._layout.tile_number(cell)}（{cell_list.image_count()} 枚）")
 
     def _store_cells(self):
         """表示中のマスの登録リストを編集中の TileLayout に書き戻す。"""
@@ -252,6 +320,40 @@ class TileRegisterDialog(QDialog):
         self._layout.set_grid(*self.grid_combo.itemData(index))
         self._build_cells()
 
+    # --- ページ ---
+    def _update_page_combo(self):
+        """ページの選択肢を「番号: 名前」で作り直し、編集中のページを選ぶ。"""
+        self.page_combo.blockSignals(True)
+        self.page_combo.clear()
+        for i, page in enumerate(self._pages.pages):
+            self.page_combo.addItem(f"{i + 1}: {page.name}" if page.name else str(i + 1))
+        self.page_combo.setCurrentIndex(self._pages.index)
+        self.page_combo.blockSignals(False)
+        self.remove_page_btn.setEnabled(self._pages.page_count > 1)
+
+    def _show_page(self, index: int):
+        """index のページを表示する。編集中の登録は呼ぶ前に書き戻しておく。"""
+        self._pages.go_to(index)
+        self._update_page_combo()
+        self.grid_combo.blockSignals(True)
+        self.grid_combo.setCurrentIndex(self.grid_index(self._layout.rows, self._layout.cols))
+        self.grid_combo.blockSignals(False)
+        self._build_cells()
+
+    def _on_page_changed(self, index: int):
+        self._store_cells()
+        self._show_page(index)
+
+    def _add_page(self):
+        self._store_cells()
+        self._show_page(self._pages.add())
+
+    def _remove_page(self):
+        if self._pages.page_count <= 1:
+            return
+        self._pages.remove(self._pages.index)
+        self._show_page(self._pages.index)
+
     def _clear_hidden(self):
         self._layout.clear_hidden()
         self._update_hidden()
@@ -267,9 +369,10 @@ class TileRegisterDialog(QDialog):
 
     def accept(self):
         self._store_cells()
-        if not self._layout.has_visible_images():
+        if not self._pages.has_visible_images():
             QMessageBox.information(self, "タイルへの画像登録", "表示するタイルに画像が登録されていません。")
             return
-        self._layout.frame = min(self._layout.frame, self._layout.frame_count() - 1)
-        self.result_layout = self._layout
+        for page in self._pages.pages:
+            page.go_to(page.frame)
+        self.result_pages = self._pages
         super().accept()

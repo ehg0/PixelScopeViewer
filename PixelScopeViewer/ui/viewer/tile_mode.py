@@ -6,7 +6,7 @@ from PySide6.QtCore import QPoint, QTimer
 
 from PixelScopeViewer.core.brightness import BrightnessParams, determine_dtype_group
 from PixelScopeViewer.core.pixel import pixel_value_text
-from PixelScopeViewer.core.tile_layout import Cell, TileLayout
+from PixelScopeViewer.core.tile_layout import Cell, TileLayout, TilePages
 from PixelScopeViewer.ui.common import defaults
 from PixelScopeViewer.ui.viewer.state import TILE_BRIGHTNESS_KEY
 from PixelScopeViewer.ui.viewer.widgets import ImagePane
@@ -32,6 +32,10 @@ class TileModeManager:
     @property
     def layout(self) -> TileLayout:
         return self.viewer.state.tile_layout
+
+    @property
+    def pages(self) -> TilePages:
+        return self.viewer.state.tile_pages
 
     @property
     def active(self) -> bool:
@@ -196,6 +200,45 @@ class TileModeManager:
             return
         self.layout.go_to(frame)
         self.viewer.show_current_image()
+
+    # --- ページ ---
+    def step_page(self, delta: int):
+        """表示するページを delta だけ進める（一周する）。"""
+        if not self.active or self.pages.page_count <= 1:
+            return
+        self.pages.step(delta)
+        self.enter()
+
+    def go_to_page(self, index: int):
+        """index（0 始まり）のページを表示する。1 枚表示の場合はタイル比較モードにする。範囲外は端に収める。"""
+        self.pages.go_to(index)
+        if self.active:
+            self.enter()
+        else:
+            self.viewer.toggle_tile_mode()
+
+    def add_page(self):
+        """今のページと同じグリッドの空のページを末尾に足して表示する。"""
+        self.pages.go_to(self.pages.add())
+        if self.active:
+            self.enter()
+        else:
+            self.viewer.tile_pages_changed.emit()
+
+    def remove_page(self, index: int):
+        """ページを消す（最後の 1 ページは消さない）。"""
+        if self.pages.page_count <= 1:
+            return
+        self.pages.remove(index)
+        if self.active:
+            self.enter()
+        else:
+            self.viewer.tile_pages_changed.emit()
+
+    def rename_page(self, index: int, name: str):
+        self.pages.pages[index].name = name.strip()
+        self.viewer.status_updater.update_status()
+        self.viewer.tile_pages_changed.emit()
 
     def visible_images(self) -> list[tuple[Cell, dict | None]]:
         """表示中のマスと、そこに表示する画像の dict（空欄は None）を行優先で返す。"""

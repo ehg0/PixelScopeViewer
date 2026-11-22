@@ -7,7 +7,7 @@ from PySide6.QtCore import QRect
 
 from PixelScopeViewer.core.brightness import BrightnessParams, determine_dtype_group
 from PixelScopeViewer.core.constants import DTYPE_DEFAULTS
-from PixelScopeViewer.core.tile_layout import Cell, TileLayout
+from PixelScopeViewer.core.tile_layout import Cell, TileLayout, TilePages
 from PixelScopeViewer.ui.common import defaults
 
 # タイル比較モードで全タイル共通の brightness を保存する brightness_by_dtype の key
@@ -18,8 +18,12 @@ def _brightness_by_dtype() -> dict[str, BrightnessParams]:
     return {key: BrightnessParams.for_dtype(key) for key in DTYPE_DEFAULTS}
 
 
-def _tile_layout() -> TileLayout:
+def new_tile_layout() -> TileLayout:
     return TileLayout(*defaults.TILE_MAX_GRID, *defaults.TILE_GRID_SIZE)
+
+
+def _tile_pages() -> TilePages:
+    return TilePages([new_tile_layout()])
 
 
 @dataclass
@@ -63,9 +67,14 @@ class ViewerState:
     tile_mode: bool = False
     # 一度でもタイル比較モードにしたか（初回だけ fit する）
     tile_initialized: bool = False
-    tile_layout: TileLayout = field(default_factory=_tile_layout)
+    tile_pages: TilePages = field(default_factory=_tile_pages)
     # 最後にクリックしたタイルのマス
     active_cell: Cell = (0, 0)
+
+    @property
+    def tile_layout(self) -> TileLayout:
+        """表示中のページの登録内容。"""
+        return self.tile_pages.current
 
     def brightness_key(self, arr: np.ndarray | None) -> str | None:
         """arr の brightness を保存する brightness_by_dtype の key を返す。

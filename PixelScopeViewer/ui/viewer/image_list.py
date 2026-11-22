@@ -13,7 +13,7 @@ from PixelScopeViewer.core.constants import STANDARD_IMAGE_EXTENSIONS
 from PixelScopeViewer.core.image_io import ImageLoaderRegistry, load_image
 from PixelScopeViewer.ui.common.qt_image import numpy_to_qimage
 from PixelScopeViewer.ui.diff import DiffDialog
-from PixelScopeViewer.ui.viewer.widgets.image_nav import ImageListPopup
+from PixelScopeViewer.ui.viewer.widgets.image_nav import ImageListPopup, relayout_menubar
 
 
 class ImageListManager:
@@ -46,7 +46,7 @@ class ImageListManager:
         """閉じた画像の表示用 cache と、タイルの登録を消す。"""
         for image_id in image_ids:
             self.viewer.renderer.cache.drop(image_id)
-        self.viewer.state.tile_layout.remove_images(image_ids)
+        self.viewer.state.tile_pages.remove_images(image_ids)
 
     # --- 読み込み ---
     def open_files(self):
@@ -264,10 +264,18 @@ class ImageListManager:
         self.go_to(index)
 
     def update_menu(self):
-        """画像送りバー（メニューバー右端）の番号と総数を更新する。画像 menu の一覧は開くときに作る。"""
+        """画像送りとページ送り（メニューバー右端）の番号と総数を更新する。画像 menu の一覧は開くときに作る。"""
         nav = getattr(self.viewer, "image_nav", None)
         if nav is not None:
             nav.set_position(*self.position())
+        page_nav = getattr(self.viewer, "page_nav", None)
+        if page_nav is not None:
+            pages = self.viewer.state.tile_pages
+            show = self.viewer.state.tile_mode
+            page_nav.set_position(pages.index, pages.page_count)
+            if page_nav.isVisible() != show:
+                page_nav.setVisible(show)
+                relayout_menubar(page_nav)
 
     # --- 閉じる ---
     def close_current(self):

@@ -1,6 +1,6 @@
 import pytest
 
-from PixelScopeViewer.core.tile_layout import TileLayout
+from PixelScopeViewer.core.tile_layout import TileLayout, TilePages
 
 
 def test_initial_state():
@@ -110,7 +110,8 @@ def test_remove_and_retain_images():
     assert layout.stack((0, 0)) == [1, 2] and layout.stack((3, 3)) == [2]
     assert layout.frame == 1
     layout.retain_images({2})
-    assert layout.stack((0, 0)) == [2] and layout.frame == 0
+    # 消した位置は空きにして、他のタイルとの位置を保つ
+    assert layout.stack((0, 0)) == [None, 2] and layout.frame == 1
 
 
 def test_go_to_clamps_to_range():
@@ -130,3 +131,98 @@ def test_go_to_without_images():
     layout = TileLayout()
     layout.go_to(3)
     assert layout.frame == 0
+
+
+def test_place_at_skips_to_frame():
+    layout = TileLayout()
+    layout.set_stack((0, 0), list(range(10, 20)))
+    layout.set_stack((0, 1), [1])
+    layout.go_to(4)
+    layout.place_at((0, 1), [5])
+    assert layout.stack((0, 1)) == [1, None, None, None, 5]
+    assert layout.image_at((0, 1)) == 5
+    layout.go_to(2)
+    assert layout.image_at((0, 1)) is None
+
+
+def test_place_at_multiple_fills_blanks_and_inserts():
+    layout = TileLayout()
+    layout.set_stack((0, 0), list(range(10, 20)))
+    layout.set_stack((0, 1), [1, None, None, 4])
+    layout.go_to(1)
+    layout.place_at((0, 1), [7, 8, 9])
+    # 空き 2 つを埋め、登録済みの 4 の前に 9 を挿入する
+    assert layout.stack((0, 1)) == [1, 7, 8, 9, 4]
+
+
+def test_place_at_empty_stack():
+    layout = TileLayout()
+    layout.set_stack((0, 0), [1, 2, 3])
+    layout.go_to(2)
+    layout.place_at((1, 1), [5, 6])
+    assert layout.stack((1, 1)) == [None, None, 5, 6]
+    assert layout.frame_count() == 4
+
+
+def test_remove_keeps_blank_and_trims_tail():
+    layout = TileLayout()
+    layout.set_stack((0, 0), [1, 2, 3])
+    layout.set_stack((0, 1), [4, None, 5])
+    layout.remove_images([2, 5])
+    assert layout.stack((0, 0)) == [1, None, 3]
+    assert layout.stack((0, 1)) == [4]
+
+
+def test_set_stack_trims_tail_blanks():
+    layout = TileLayout(stacks=[[1, None, None], [None]])
+    assert layout.stack((0, 0)) == [1] and layout.stack((0, 1)) == []
+    layout.set_stack((0, 0), [None, 2, None])
+    assert layout.stack((0, 0)) == [None, 2]
+    assert layout.frame_count() == 2
+
+
+def test_pages_add_remove_step():
+    pages = TilePages([TileLayout(rows=3, cols=1)])
+    pages.current.set_stack((0, 0), [1])
+    assert pages.add() == 1
+    assert (pages.pages[1].rows, pages.pages[1].cols) == (3, 1)
+    assert not pages.pages[1].has_visible_images()
+    pages.step(1)
+    assert pages.index == 1
+    pages.step(1)
+    assert pages.index == 0
+    pages.step(-1)
+    assert pages.index == 1
+    pages.go_to(9)
+    assert pages.index == 1
+    pages.remove(1)
+    assert pages.index == 0 and pages.page_count == 1
+    pages.remove(0)
+    assert pages.page_count == 1
+
+
+def test_pages_remove_before_current_keeps_page():
+    pages = TilePages([TileLayout(name="a"), TileLayout(name="b"), TileLayout(name="c")], index=2)
+    pages.remove(0)
+    assert pages.current.name == "c"
+
+
+def test_pages_frame_is_per_page():
+    pages = TilePages([TileLayout(), TileLayout()])
+    pages.pages[0].set_stack((0, 0), [1, 2, 3])
+    pages.pages[1].set_stack((0, 0), [4, 5])
+    pages.current.go_to(2)
+    pages.step(1)
+    assert pages.current.frame == 0
+    pages.step(1)
+    assert pages.current.frame == 2
+
+
+def test_pages_remove_images_all_pages():
+    pages = TilePages([TileLayout(), TileLayout()])
+    pages.pages[0].set_stack((0, 0), [1, 2])
+    pages.pages[1].set_stack((0, 0), [2, 3])
+    pages.remove_images([2])
+    assert pages.pages[0].stack((0, 0)) == [1]
+    assert pages.pages[1].stack((0, 0)) == [None, 3]
+    assert pages.has_visible_images()

@@ -1,8 +1,14 @@
-"""タイル比較モードの登録内容（マスごとの画像 id のリスト）とグリッド・表示位置（Qt 非依存）。"""
+"""タイル比較モードのページと、各ページの登録内容（マスごとの画像 id のリスト）・グリッド・表示位置（Qt 非依存）。"""
 
 from dataclasses import dataclass, field
 
 Cell = tuple[int, int]
+
+
+def _trim(stack: list[int | None]):
+    """末尾の空き（None）を消す。"""
+    while stack and stack[-1] is None:
+        stack.pop()
 
 
 @dataclass
@@ -10,6 +16,7 @@ class TileLayout:
     """最大グリッド分のマスの登録リストと、表示するグリッド・表示位置 frame を持つ。
 
     登録はマスの位置 (行, 列) で持ち、グリッドを小さくしても外れたマスの登録は残す。
+    登録リストの None は空き（その表示位置では空欄）。末尾には空きを置かない。
 
     Attributes:
         max_rows: 行数の上限。
@@ -18,6 +25,7 @@ class TileLayout:
         cols: 表示する列数。
         frame: 全タイル共通の表示位置（n / b で進める index）。
         stacks: 行優先で並べた、マスごとの画像 id のリスト。
+        name: ページ名（確認用のメモ）。
     """
 
     max_rows: int = 4
@@ -25,11 +33,14 @@ class TileLayout:
     rows: int = 2
     cols: int = 2
     frame: int = 0
-    stacks: list[list[int]] = field(default_factory=list)
+    stacks: list[list[int | None]] = field(default_factory=list)
+    name: str = ""
 
     def __post_init__(self):
         n = self.max_rows * self.max_cols
         self.stacks = [list(s) for s in self.stacks[:n]] + [[] for _ in range(n - len(self.stacks))]
+        for s in self.stacks:
+            _trim(s)
         self.set_grid(self.rows, self.cols)
 
     def _index(self, cell: Cell) -> int:
@@ -58,17 +69,36 @@ class TileLayout:
         return cell[0] * self.cols + cell[1] + 1
 
     # --- 登録 ---
-    def stack(self, cell: Cell) -> list[int]:
-        """マスの登録リスト（copy）を返す。"""
+    def stack(self, cell: Cell) -> list[int | None]:
+        """マスの登録リスト（copy）を返す。None は空き。"""
         return list(self.stacks[self._index(cell)])
 
-    def set_stack(self, cell: Cell, image_ids: list[int]):
-        self.stacks[self._index(cell)] = list(image_ids)
+    def set_stack(self, cell: Cell, image_ids: list[int | None]):
+        s = list(image_ids)
+        _trim(s)
+        self.stacks[self._index(cell)] = s
         self._clamp_frame()
 
     def append(self, cell: Cell, image_ids: list[int]):
         """マスの登録リストの末尾に追加する。"""
         self.stacks[self._index(cell)].extend(image_ids)
+
+    def place_at(self, cell: Cell, image_ids: list[int]):
+        """表示位置 frame から順に、マスの登録リストへ置く。
+
+        末尾より後の位置は間を空きにして置き、空きは埋め、登録済みの位置に当たったらその前に挿入する。
+        """
+        s = self.stacks[self._index(cell)]
+        pos = self.frame
+        for image_id in image_ids:
+            if pos >= len(s):
+                s.extend([None] * (pos - len(s)))
+                s.append(image_id)
+            elif s[pos] is None:
+                s[pos] = image_id
+            else:
+                s.insert(pos, image_id)
+            pos += 1
 
     def clear_cell(self, cell: Cell):
         self.set_stack(cell, [])
@@ -97,17 +127,19 @@ class TileLayout:
         self.remove_images([image_id])
 
     def remove_images(self, image_ids):
-        """全マスの登録リストから画像 id を消す。"""
+        """全マスの登録リストから画像 id を消す。他のタイルとの位置を保つため、消した位置は空きにする。"""
         removed = set(image_ids)
-        for s in self.stacks:
-            s[:] = [i for i in s if i not in removed]
-        self._clamp_frame()
+        self._replace_with_blank(lambda i: i in removed)
 
     def retain_images(self, image_ids):
-        """全マスの登録リストから、image_ids にない画像 id を消す。"""
+        """全マスの登録リストから、image_ids にない画像 id を消す（消した位置は空きにする）。"""
         kept = set(image_ids)
+        self._replace_with_blank(lambda i: i not in kept)
+
+    def _replace_with_blank(self, drop):
         for s in self.stacks:
-            s[:] = [i for i in s if i in kept]
+            s[:] = [None if i is not None and drop(i) else i for i in s]
+            _trim(s)
         self._clamp_frame()
 
     def has_visible_images(self) -> bool:
@@ -140,3 +172,64 @@ class TileLayout:
     def _clamp_frame(self):
         n = self.frame_count()
         self.frame = min(self.frame, n - 1) if n else 0
+
+
+@dataclass
+class TilePages:
+    """タイル比較モードのページの並び。ページごとにグリッド・登録内容・表示位置を持つ。
+
+    Attributes:
+        pages: ページ。1 つ以上。
+        index: 表示中のページの index。
+    """
+
+    pages: list[TileLayout] = field(default_factory=list)
+    index: int = 0
+
+    def __post_init__(self):
+        if not self.pages:
+            self.pages = [TileLayout()]
+        self.index = min(max(self.index, 0), len(self.pages) - 1)
+
+    @property
+    def current(self) -> TileLayout:
+        return self.pages[self.index]
+
+    @property
+    def page_count(self) -> int:
+        return len(self.pages)
+
+    def add(self) -> int:
+        """表示中のページと同じグリッドの空のページを末尾に足し、その index を返す。"""
+        cur = self.current
+        self.pages.append(TileLayout(cur.max_rows, cur.max_cols, cur.rows, cur.cols))
+        return len(self.pages) - 1
+
+    def remove(self, index: int):
+        """ページを消す。最後の 1 ページは消さない。"""
+        if len(self.pages) <= 1 or not 0 <= index < len(self.pages):
+            return
+        del self.pages[index]
+        if index < self.index or self.index >= len(self.pages):
+            self.index -= 1
+
+    def step(self, delta: int):
+        """表示するページを delta だけ進める（一周する）。"""
+        self.index = (self.index + delta) % len(self.pages)
+
+    def go_to(self, index: int):
+        """表示するページを index にする。範囲外の値は端に収める。"""
+        self.index = min(max(index, 0), len(self.pages) - 1)
+
+    def remove_images(self, image_ids):
+        """全ページの登録から画像 id を消す（消した位置は空きにする）。"""
+        for page in self.pages:
+            page.remove_images(image_ids)
+
+    def retain_images(self, image_ids):
+        for page in self.pages:
+            page.retain_images(image_ids)
+
+    def has_visible_images(self) -> bool:
+        """どれかのページの表示中のマスに画像があるか。"""
+        return any(page.has_visible_images() for page in self.pages)

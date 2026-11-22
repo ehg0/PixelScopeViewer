@@ -51,6 +51,7 @@ from PixelScopeViewer.ui.viewer.widgets import (
     ImageLabel,
     ImagePane,
     NavigatorWidget,
+    PageListWidget,
     ROIInfoWidget,
     RoiListWidget,
 )
@@ -76,6 +77,8 @@ class ImageViewer(QMainWindow):
     rois_changed = Signal()
     # active な pane の scroll・viewport の resize
     view_changed = Signal()
+    # タイル比較モードのページ（切り替え・追加・削除・名前・登録内容）の変更
+    tile_pages_changed = Signal()
 
     def __init__(self):
         super().__init__()
@@ -134,6 +137,7 @@ class ImageViewer(QMainWindow):
         self.info_tabs.addTab(roi_area, "ROI Area")
 
         self.info_tabs.addTab(RoiListWidget(self), "ROI List")
+        self.info_tabs.addTab(PageListWidget(self), "Pages")
 
         self.info_dock.setWidget(self.info_tabs)
         self.addDockWidget(Qt.LeftDockWidgetArea, self.info_dock)
@@ -290,6 +294,7 @@ class ImageViewer(QMainWindow):
         self.status_updater.update_status()
         self.status_updater.update_roi_status()
         self._update_analysis_dialog()
+        self.tile_pages_changed.emit()
 
     def _update_brightness_dialog(self):
         """表示設定 dialog が存在すれば（非表示でも）current_index の画像に更新する。"""
@@ -398,7 +403,18 @@ class ImageViewer(QMainWindow):
             self.tiles.exit()
         elif self.state.tile_layout.has_visible_images() or self.show_tile_register_dialog(enter=False):
             self.tiles.enter()
-        self.tile_mode_action.setChecked(self.state.tile_mode)
+        self.update_tile_actions()
+
+    def update_tile_actions(self):
+        """タイル比較モードの on/off に合わせて、モードの check とページ送りの有効・無効を変える。
+
+        1 枚表示では PageUp / PageDown を画像の scroll に使えるよう、ページ送りの action を無効にする。
+        """
+        on = self.state.tile_mode
+        self.tile_mode_action.setChecked(on)
+        self.next_page_action.setEnabled(on)
+        self.prev_page_action.setEnabled(on)
+        self.image_list.update_menu()
 
     def show_tile_register_dialog(self, enter: bool = True) -> bool:
         """タイルへの画像登録 dialog を開き、OK なら登録内容を反映する。
@@ -412,13 +428,15 @@ class ImageViewer(QMainWindow):
         if not self.images:
             QMessageBox.information(self, "タイル比較", "画像が読み込まれていません。")
             return False
-        dlg = TileRegisterDialog(self, self.images, self.state.tile_layout)
-        if dlg.exec() != QDialog.Accepted or dlg.result_layout is None:
+        dlg = TileRegisterDialog(self, self.images, self.state.tile_pages)
+        if dlg.exec() != QDialog.Accepted or dlg.result_pages is None:
             return False
-        self.state.tile_layout = dlg.result_layout
+        self.state.tile_pages = dlg.result_pages
         if enter or self.state.tile_mode:
             self.tiles.enter()
-            self.tile_mode_action.setChecked(True)
+            self.update_tile_actions()
+        else:
+            self.tile_pages_changed.emit()
         return True
 
     # 現在値のコピーと再起動
@@ -536,11 +554,18 @@ class ImageViewer(QMainWindow):
         image_files = [f for f in files if is_image_file(f)]
         annotation_files = [f for f in files if Path(f).suffix.lower() in (".json", ".csv")]
 
-        # タイル比較モードでタイルの上に drop した画像は、そのマスの登録リストの末尾にも追加する
+        # タイル比較モードでタイルの上に drop した画像は、そのマスの登録リストにも追加する。
+        # 空欄のタイルには表示位置 k から置き（間は空き）、画像を表示中のタイルと Ctrl を押しての drop は末尾に詰める
         cell = self.tiles.cell_at(self, e.position().toPoint()) if self.state.tile_mode else None
+        layout = self.state.tile_layout
+        at_frame = cell is not None and layout.image_at(cell) is None and not e.modifiers() & Qt.ControlModifier
         added = self.image_list.add_and_show(image_files)
         if cell is not None and added > 0:
-            self.state.tile_layout.append(cell, [img["id"] for img in self.images[-added:]])
+            ids = [img["id"] for img in self.images[-added:]]
+            if at_frame:
+                layout.place_at(cell, ids)
+            else:
+                layout.append(cell, ids)
             self.show_current_image()
         self.activateWindow()
 

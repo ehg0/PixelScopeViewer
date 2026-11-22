@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenuBar,
     QSpinBox,
     QToolButton,
     QVBoxLayout,
@@ -49,14 +50,25 @@ class _JumpSpinBox(QSpinBox):
         super().focusOutEvent(event)
 
 
+def relayout_menubar(widget: QWidget):
+    """widget を含む corner widget の大きさを、祖先の QMenuBar に決め直させる。"""
+    parent = widget.parentWidget()
+    while parent is not None and not isinstance(parent, QMenuBar):
+        parent.updateGeometry()
+        parent = parent.parentWidget()
+    if parent is not None:
+        QCoreApplication.sendEvent(parent, QResizeEvent(parent.size(), parent.size()))
+
+
 class ImageNavBar(QWidget):
-    """◀ [番号] / 総数 ▶ の画像送り。番号は 1 始まりで表示し、Enter でその番号へジャンプする。
+    """◀ [番号] / 総数 ▶ の画像送り（ページ送りにも使う）。番号は 1 始まりで表示し、Enter でその番号へジャンプする。
 
     Args:
-        prev_action: 前の画像へ送る action（b）。
-        next_action: 次の画像へ送る action（n）。
+        prev_action: 前へ送る action（画像送りは b）。
+        next_action: 次へ送る action（画像送りは n）。
         return_focus: ジャンプ・取り消しの後に、フォーカスを画像へ戻す関数。
         parent: 親 widget。
+        prefix: ◀ の前に出す文字（ページ送りの "P" など）。
     """
 
     # ジャンプ先の index（0 始まり）
@@ -68,6 +80,7 @@ class ImageNavBar(QWidget):
         next_action: QAction,
         return_focus: Callable[[], None],
         parent: QWidget | None = None,
+        prefix: str = "",
     ):
         super().__init__(parent)
         self._return_focus = return_focus
@@ -94,6 +107,10 @@ class ImageNavBar(QWidget):
         opt_w = self.spin.minimumSizeHint().width() - self.spin.fontMetrics().horizontalAdvance(" ")
         self._spin_frame_w = max(opt_w, 16) + 4
 
+        if prefix:
+            prefix_label = QLabel(prefix)
+            prefix_label.setContentsMargins(0, 0, 2, 0)
+            layout.addWidget(prefix_label)
         layout.addWidget(self.prev_btn)
         layout.addWidget(self.spin)
         layout.addWidget(self.total_label)
@@ -106,6 +123,8 @@ class ImageNavBar(QWidget):
         # action の文字の代わりに記号だけを出し、tooltip に action の名前とショートカットを出す
         btn.setText(symbol)
         btn.setToolTip(f"{action.text()} ({action.shortcut().toString()})")
+        # action の有効・無効が変わると QToolButton が文字を action の名前に戻すため、記号に戻す
+        action.changed.connect(lambda: btn.setText(symbol))
         btn.setAutoRaise(True)
         return btn
 
@@ -134,14 +153,13 @@ class ImageNavBar(QWidget):
         self._relayout_in_parent()
 
     def _relayout_in_parent(self):
-        """桁数が変わって幅が変わった場合に、親（メニューバー）に配置し直させる。
+        """桁数が変わって幅が変わった場合に、祖先のメニューバーに配置し直させる。
 
         QMenuBar は corner widget の大きさを resize のときにしか決め直さないため、同じ大きさの resize を送る。
         """
-        parent = self.parentWidget()
-        if parent is None or not self.isVisible() or self.width() == self.sizeHint().width():
+        if not self.isVisible() or self.width() == self.sizeHint().width():
             return
-        QCoreApplication.sendEvent(parent, QResizeEvent(parent.size(), parent.size()))
+        relayout_menubar(self)
 
     def _on_jump(self, number: int):
         if self._total > 0:
@@ -167,7 +185,7 @@ class _FilterEdit(QLineEdit):
         super().keyPressEvent(event)
 
 
-def _marker_icon(visible: bool) -> QIcon:
+def marker_icon(visible: bool) -> QIcon:
     """表示中の画像の印（●）。visible が False の場合は同じ大きさの透明な icon（行の文字の位置をそろえる）。"""
     pix = QPixmap(12, 12)
     pix.fill(Qt.transparent)
@@ -225,7 +243,7 @@ class ImageListPopup(QWidget):
         self.filter_edit.clear()
         self.filter_edit.blockSignals(False)
         self.list.clear()
-        marker, blank = _marker_icon(True), _marker_icon(False)
+        marker, blank = marker_icon(True), marker_icon(False)
         for i, path in enumerate(paths):
             item = QListWidgetItem(marker if i == current else blank, f"{i + 1}: {path}")
             item.setToolTip(path)

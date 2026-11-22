@@ -236,6 +236,9 @@ class TileModeManager:
             self.viewer.tile_pages_changed.emit()
 
     def rename_page(self, index: int, name: str):
+        # 名前の確定から反映までの間にページが消えた場合は何もしない
+        if not 0 <= index < self.pages.page_count:
+            return
         self.pages.pages[index].name = name.strip()
         self.viewer.status_updater.update_status()
         self.viewer.tile_pages_changed.emit()

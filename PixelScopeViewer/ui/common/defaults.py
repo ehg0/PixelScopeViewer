@@ -41,7 +41,7 @@ TILE_MAX_GRID = (4, 4)
 TILE_GRID_SIZES = tuple(
     (r, c) for r in range(1, TILE_MAX_GRID[0] + 1) for c in range(1, TILE_MAX_GRID[1] + 1) if (r, c) != (1, 1)
 )
-TILE_GRID_SIZE = (2, 2)
+TILE_GRID_SIZE = (1, 2)
 # 表示用の cache（画像ごとの QPixmap）の容量の上限
 TILE_DISPLAY_CACHE_MB = 512
 # ROI のドラッグ中に、解析ビューと Auto Scale を計算し直す間隔の最小値（ms）。

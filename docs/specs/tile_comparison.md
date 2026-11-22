@@ -168,7 +168,7 @@
 
 ### 9.10 `defaults.py` で管理する値
 - `TILE_GRID_SIZES`：選べるグリッド。最大 4×4
-- `TILE_GRID_SIZE`：グリッドの初期値
+- `TILE_GRID_SIZE`：グリッドの初期値（1×2）
 - `TILE_DISPLAY_CACHE_MB`：表示用の cache の容量の上限。初期値 512
 - `TILE_BRIGHTNESS_DEBOUNCE_MS`：明るさの変更で、active 以外のタイルを描き直すまでの間隔
 - `TILE_REGISTER_DIALOG_SIZE`：登録ダイアログの大きさ

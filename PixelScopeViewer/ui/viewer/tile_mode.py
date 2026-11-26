@@ -107,21 +107,38 @@ class TileModeManager:
             v.brightness_manager.sync_tile_mode()
         v.show_current_image()
 
+    def on_registration_changed(self):
+        """タイルの登録が変わったときに、表示設定 dialog の brightness の入力範囲を合わせ直してから全タイルを描く。"""
+        self._show_with_tile_brightness()
+
     def registered_dtype_groups(self) -> list[str]:
-        """表示中のマスに登録されている画像の dtype の group を返す。先頭は最初のタイルの画像の dtype。"""
-        find = self.viewer.image_list.find
+        """全ページの表示中のマスに登録されている画像の dtype の group を返す。
+
+        先頭は最初のタイルの画像の dtype。全ページを見るので、空のページでもページを切り替えても範囲は変わらない。
+        """
         first = self._first_visible_image()
         groups = [determine_dtype_group(first["array"])] if first is not None else []
-        for cell in self.layout.visible_cells():
-            for image_id in self.layout.stack(cell):
-                img = find(image_id)
-                if img is not None and (g := determine_dtype_group(img["array"])) not in groups:
-                    groups.append(g)
+        for img in self._registered_images():
+            if (g := determine_dtype_group(img["array"])) not in groups:
+                groups.append(g)
         return groups
 
-    def _first_visible_image(self) -> dict | None:
+    def _registered_images(self):
+        """表示中のページから順に、全ページの表示中のマスに登録されている画像の dict を返す（空きは除く）。"""
         find = self.viewer.image_list.find
-        return next((img for i in self.layout.visible_image_ids() if (img := find(i)) is not None), None)
+        pages = self.pages
+        order = [pages.current] + [p for i, p in enumerate(pages.pages) if i != pages.index]
+        for page in order:
+            for cell in page.visible_cells():
+                for image_id in page.stack(cell):
+                    if (img := find(image_id)) is not None:
+                        yield img
+
+    def _first_visible_image(self) -> dict | None:
+        """表示中のページの最初のタイルの画像。表示中のページが空の場合は、他のページも含めて最初に登録されている画像。"""
+        find = self.viewer.image_list.find
+        img = next((img for i in self.layout.visible_image_ids() if (img := find(i)) is not None), None)
+        return img if img is not None else next(self._registered_images(), None)
 
     # --- グリッド ---
     def apply_layout(self):

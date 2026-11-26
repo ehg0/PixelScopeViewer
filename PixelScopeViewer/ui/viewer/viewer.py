@@ -566,7 +566,8 @@ class ImageViewer(QMainWindow):
                 layout.place_at(cell, ids)
             else:
                 layout.append(cell, ids)
-            self.show_current_image()
+            # 新しい dtype の画像が増えた場合に、表示設定の brightness の入力範囲を合わせ直す
+            self.tiles.on_registration_changed()
         self.activateWindow()
 
         if annotation_files:

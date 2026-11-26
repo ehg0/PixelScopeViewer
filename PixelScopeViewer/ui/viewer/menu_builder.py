@@ -140,7 +140,7 @@ def create_menus(viewer):
         cb.toggled.connect(on_autoscale_toggled)
         autoscale_layout.addWidget(cb)
 
-    viewer.page_nav = ImageNavBar(viewer.prev_page_action, viewer.next_page_action, focus_image, prefix="P")
+    viewer.page_nav = ImageNavBar(viewer.prev_page_action, viewer.next_page_action, focus_image, prefix="page")
     viewer.page_nav.jump_requested.connect(lambda i: viewer.tiles.go_to_page(i))
     viewer.page_nav.setVisible(False)
     viewer.image_nav = ImageNavBar(viewer.prev_image_action, viewer.next_image_action, focus_image)

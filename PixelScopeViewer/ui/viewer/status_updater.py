@@ -89,8 +89,8 @@ class StatusUpdater:
             frame = f" [{layout.frame + 1}/{count}]" if count else ""
             page = ""
             if pages.page_count > 1 or layout.name:
-                page = f" P{pages.index + 1}/{pages.page_count}" + (f"「{layout.name}」" if layout.name else "")
-            self.viewer.setWindowTitle(f"PixelScopeViewer — タイル比較{page} {layout.rows}×{layout.cols}{frame}")
+                page = f" page {pages.index + 1}/{pages.page_count}" + (f": {layout.name}," if layout.name else ",")
+            self.viewer.setWindowTitle(f"{page} {frame}")
             self.scale_label.setText(f"Scale: {state.scale:.2f}x")
             self.update_brightness_status()
             return

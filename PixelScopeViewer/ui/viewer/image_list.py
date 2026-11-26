@@ -264,10 +264,14 @@ class ImageListManager:
         self.go_to(index)
 
     def update_menu(self):
-        """画像送りとページ送り（メニューバー右端）の番号と総数を更新する。画像 menu の一覧は開くときに作る。"""
+        """メニューバー右端の画像送り・ページ送りの番号と総数、Auto Scale の checkbox を更新する。
+
+        画像 menu の一覧は開くときに作る。
+        """
         nav = getattr(self.viewer, "image_nav", None)
         if nav is not None:
             nav.set_position(*self.position())
+        self.viewer.brightness_manager.update_autoscale_checkboxes()
         page_nav = getattr(self.viewer, "page_nav", None)
         if page_nav is not None:
             pages = self.viewer.state.tile_pages

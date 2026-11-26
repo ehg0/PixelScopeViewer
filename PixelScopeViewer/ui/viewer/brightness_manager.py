@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QMessageBox
 
@@ -39,49 +39,14 @@ class BrightnessManager:
             QMessageBox.information(self.viewer, "表示設定", "画像が選択されていません。")
             return
 
-        img = self.viewer.images[self.viewer.state.current_index]
-        arr = img["array"]
-        img_path = img.get("path")
-
-        init_offset = self.viewer.state.brightness.offset
-        init_gain = self.viewer.state.brightness.gain
-        init_upper_level = self._default_upper_level_for_dtype(arr.dtype, self.viewer.state.brightness.upper_level)
-
         if self.viewer.brightness_dialog is None:
-            self.viewer.brightness_dialog = BrightnessDialog(
-                self.viewer,
-                arr,
-                img_path,
-                initial_brightness=(init_offset, init_gain, init_upper_level),
-                initial_channels=self.viewer.channel_checks,
-                initial_colors=self.viewer.channel_colors,
-                initial_mode_1ch=self.viewer.channel_display.mode_1ch,
-                initial_mode_2ch=self.viewer.channel_display.mode_2ch,
-            )
-            self.viewer.brightness_dialog.brightness_changed.connect(
-                self.viewer.brightness_manager.on_brightness_changed
-            )
-            self.viewer.brightness_dialog.channels_changed.connect(self.viewer.brightness_manager.on_channels_changed)
-            self.viewer.brightness_dialog.channel_colors_changed.connect(
-                self.viewer.brightness_manager.on_channel_colors_changed
-            )
-            self.viewer.brightness_dialog.mode_1ch_changed.connect(self.viewer.brightness_manager.on_mode_1ch_changed)
-            self.viewer.brightness_dialog.mode_2ch_changed.connect(self.viewer.brightness_manager.on_mode_2ch_changed)
-            # window 状態の同期対象に加える
-            self.viewer.child_dialogs.track(
-                self.viewer.brightness_dialog, lambda: setattr(self.viewer, "brightness_dialog", None)
-            )
-            self.sync_tile_mode()
-            params = self.viewer.brightness_dialog.get_brightness()
-            self.viewer.state.brightness.offset = params[0]
-            self.viewer.state.brightness.gain = params[1]
-            self.viewer.state.brightness.upper_level = params[2]
-            self.viewer.status_updater.update_brightness_status()
+            self.ensure_brightness_dialog()
         else:
+            img = self.viewer.images[self.viewer.state.current_index]
             # update_for_new_image が brightness_changed を emit し、status bar も更新される
             self.viewer.brightness_dialog.update_for_new_image(
-                arr,
-                img_path,
+                img["array"],
+                img.get("path"),
                 keep_settings=True,
                 channel_checks=self.viewer.channel_checks,
                 channel_colors=self.viewer.channel_colors,
@@ -93,6 +58,99 @@ class BrightnessManager:
         if not self.viewer.brightness_dialog.isVisible():
             self.viewer.brightness_dialog.restore_geometry()
         bring_to_front(self.viewer.brightness_dialog)
+
+    def ensure_brightness_dialog(self) -> bool:
+        """表示設定 dialog がなければ、表示せずに作成して viewer と signal を接続する。
+
+        Auto Scale の計算は dialog が行うため、メニューバーで Auto Scale を ON にしたときなどに、
+        dialog を開かずに作っておく。
+
+        Returns:
+            dialog があるか（画像がなくて作れない場合は False）。
+        """
+        v = self.viewer
+        if v.brightness_dialog is not None:
+            return True
+        if v.state.current_index is None:
+            return False
+
+        img = v.images[v.state.current_index]
+        arr = img["array"]
+        init_upper_level = self._default_upper_level_for_dtype(arr.dtype, v.state.brightness.upper_level)
+        dlg = BrightnessDialog(
+            v,
+            arr,
+            img.get("path"),
+            initial_brightness=(v.state.brightness.offset, v.state.brightness.gain, init_upper_level),
+            initial_channels=v.channel_checks,
+            initial_colors=v.channel_colors,
+            initial_mode_1ch=v.channel_display.mode_1ch,
+            initial_mode_2ch=v.channel_display.mode_2ch,
+        )
+        v.brightness_dialog = dlg
+        dlg.brightness_changed.connect(self.on_brightness_changed)
+        dlg.channels_changed.connect(self.on_channels_changed)
+        dlg.channel_colors_changed.connect(self.on_channel_colors_changed)
+        dlg.mode_1ch_changed.connect(self.on_mode_1ch_changed)
+        dlg.mode_2ch_changed.connect(self.on_mode_2ch_changed)
+        dlg.autoscale_options_changed.connect(self.on_autoscale_options_changed)
+        # window 状態の同期対象に加える
+        v.child_dialogs.track(dlg, self._on_dialog_closed)
+        self.sync_tile_mode()
+        dlg.brightness_tab.set_autoscale_options(v.state.auto_scale, v.state.auto_scale_use_roi)
+        params = dlg.get_brightness()
+        v.state.brightness.offset = params[0]
+        v.state.brightness.gain = params[1]
+        v.state.brightness.upper_level = params[2]
+        v.status_updater.update_brightness_status()
+        return True
+
+    def _on_dialog_closed(self):
+        """表示設定 dialog が閉じられた（削除される）ときの処理。
+
+        Auto Scale が ON の場合は、計算を続けるために表示しない dialog を作り直す。
+        """
+        self.viewer.brightness_dialog = None
+        if self.viewer.state.auto_scale:
+            QTimer.singleShot(0, self._recreate_hidden_dialog)
+
+    def _recreate_hidden_dialog(self):
+        # viewer を閉じている途中の場合は作らない
+        if self.viewer.isVisible() and self.viewer.state.auto_scale:
+            self.ensure_brightness_dialog()
+
+    # --- Auto Scale ---
+    def set_autoscale_options(self, auto_scale: bool, use_roi: bool):
+        """Auto Scale・Use Current ROI を変える（メニューバーの checkbox から）。表示設定 dialog にも反映する。"""
+        st = self.viewer.state
+        st.auto_scale, st.auto_scale_use_roi = auto_scale, use_roi
+        dlg = self.viewer.brightness_dialog
+        if dlg is not None:
+            dlg.brightness_tab.set_autoscale_options(auto_scale, use_roi)
+        elif auto_scale:
+            # 画像がなくて作れない場合は、画像を表示した時点で作る（viewer._update_brightness_dialog）
+            self.ensure_brightness_dialog()
+        self.update_autoscale_checkboxes()
+
+    def on_autoscale_options_changed(self, auto_scale: bool, use_roi: bool):
+        """表示設定 dialog の checkbox の変更を、状態とメニューバーの checkbox に反映する。"""
+        st = self.viewer.state
+        st.auto_scale, st.auto_scale_use_roi = auto_scale, use_roi
+        self.update_autoscale_checkboxes()
+
+    def update_autoscale_checkboxes(self):
+        """メニューバーの Auto Scale・Use Current ROI の checkbox を状態に合わせる。画像がない場合は無効にする。"""
+        st = self.viewer.state
+        enabled = bool(self.viewer.images)
+        for name, value in (("auto_scale_cb_top", st.auto_scale), ("use_roi_cb_top", st.auto_scale_use_roi)):
+            cb = getattr(self.viewer, name, None)
+            if cb is None:
+                continue
+            if cb.isChecked() != value:
+                cb.blockSignals(True)
+                cb.setChecked(value)
+                cb.blockSignals(False)
+            cb.setEnabled(enabled)
 
     def sync_tile_mode(self):
         """表示設定 dialog の brightness の入力範囲と値を、タイル比較モードか 1 枚表示かに合わせる。"""

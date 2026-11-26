@@ -63,6 +63,10 @@ class ViewerState:
     brightness: BrightnessParams = field(default_factory=lambda: BrightnessParams.for_dtype("uint8"))
     # 画像を切り替えても dtype（float/uint8/uint16）ごとに直前の設定を保つ。タイル比較モードは "tile" に保つ
     brightness_by_dtype: dict[str, BrightnessParams] = field(default_factory=_brightness_by_dtype)
+    # Auto Scale（表示中の画像の min-max に合わせる）と、その計算に ROI を使うか。
+    # 表示設定 dialog とメニューバーの checkbox はこの値に合わせる
+    auto_scale: bool = False
+    auto_scale_use_roi: bool = False
     # タイル比較モード
     tile_mode: bool = False
     # 一度でもタイル比較モードにしたか（初回だけ fit する）

@@ -297,8 +297,13 @@ class ImageViewer(QMainWindow):
         self.tile_pages_changed.emit()
 
     def _update_brightness_dialog(self):
-        """表示設定 dialog が存在すれば（非表示でも）current_index の画像に更新する。"""
+        """表示設定 dialog が存在すれば（非表示でも）current_index の画像に更新する。
+
+        dialog がなくても Auto Scale が ON なら、計算のために表示しない dialog を作る（作るときに今の画像に合わせる）。
+        """
         if self.brightness_dialog is None:
+            if self.state.auto_scale:
+                self.brightness_manager.ensure_brightness_dialog()
             return
         if self.state.current_index is None:
             # 空欄のタイルが active の場合は auto scale の対象をなくす

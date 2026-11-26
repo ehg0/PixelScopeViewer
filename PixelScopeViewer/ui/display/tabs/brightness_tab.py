@@ -23,6 +23,8 @@ class BrightnessTab(QWidget):
     """offset・gain・upper level を slider と spin box で調整する tab。"""
 
     brightness_changed = Signal(float, float, float)  # offset, gain, upper_level
+    # Auto Scale・Use Current ROI の checkbox の変更（auto scale, use roi）
+    autoscale_options_changed = Signal(bool, bool)
 
     def __init__(self, parent=None, image_array=None, image_path=None):
         super().__init__(parent)
@@ -175,7 +177,18 @@ class BrightnessTab(QWidget):
         self.dtype_params[self.current_dtype] = (clamped_offset, clamped_gain, clamped_upper_level)
         self._emit_brightness_changed()
 
+    def set_autoscale_options(self, auto_scale: bool, use_roi: bool):
+        """Auto Scale・Use Current ROI の checkbox を変え、checkbox を操作したときと同じ処理をする。"""
+        if self.auto_scale_cb.isChecked() == auto_scale and self.use_roi_cb.isChecked() == use_roi:
+            return
+        for cb, value in ((self.auto_scale_cb, auto_scale), (self.use_roi_cb, use_roi)):
+            cb.blockSignals(True)
+            cb.setChecked(value)
+            cb.blockSignals(False)
+        self._on_autoscale_changed()
+
     def _on_autoscale_changed(self):
+        self.autoscale_options_changed.emit(self.auto_scale_cb.isChecked(), self.use_roi_cb.isChecked())
         if self.auto_scale_cb.isChecked():
             self._apply_autoscale()
         else:

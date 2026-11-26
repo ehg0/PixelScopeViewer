@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QHBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QWidget
 
 from PixelScopeViewer.core.constants import MAX_ZOOM_SCALE, MIN_ZOOM_SCALE, ZOOM_STEP
 from PixelScopeViewer.ui.viewer.widgets.image_nav import ImageNavBar
@@ -105,7 +105,7 @@ def create_menus(viewer):
     viewer.prev_page_action.triggered.connect(lambda: viewer.tiles.step_page(-1))
     viewer.addAction(viewer.prev_page_action)
 
-    # メニューバーの右端にページ送り（タイル比較モードだけ）と画像送り（◀ 番号 ▶）を置く。
+    # メニューバーの右端に Auto Scale の checkbox、ページ送り（タイル比較モードだけ）、画像送り（◀ 番号 ▶）を置く。
     # 画像の表示エリアを狭めないよう、メニューバーの行の空きを使う
     corner = QWidget(menubar)
     corner_layout = QHBoxLayout(corner)
@@ -115,11 +115,37 @@ def create_menus(viewer):
     def focus_image():
         viewer.image_label.setFocus()
 
+    # Auto Scale・Use Current ROI（表示設定 dialog の同名の checkbox と連動する）
+    viewer.auto_scale_cb_top = QCheckBox("Auto Scale")
+    viewer.auto_scale_cb_top.setToolTip(
+        "表示中の画像（タイル比較モードでは active タイル）の最小値・最大値を offset・upper level にする。"
+        "表示設定 > 輝度調整の Auto Scale (min-max) と同じ"
+    )
+    viewer.use_roi_cb_top = QCheckBox("Use Current ROI")
+    viewer.use_roi_cb_top.setToolTip("Auto Scale の最小値・最大値を編集中の ROI の中で求める")
+
+    def on_autoscale_toggled(_checked):
+        viewer.brightness_manager.set_autoscale_options(
+            viewer.auto_scale_cb_top.isChecked(), viewer.use_roi_cb_top.isChecked()
+        )
+
+    autoscale_box = QWidget()
+    autoscale_layout = QHBoxLayout(autoscale_box)
+    autoscale_layout.setContentsMargins(0, 0, 0, 0)
+    autoscale_layout.setSpacing(8)
+    for cb in (viewer.auto_scale_cb_top, viewer.use_roi_cb_top):
+        cb.setFont(menubar.font())
+        # click しても画像のキー操作（矢印キーでの ROI の移動など）を奪わないよう、フォーカスを取らない
+        cb.setFocusPolicy(Qt.NoFocus)
+        cb.toggled.connect(on_autoscale_toggled)
+        autoscale_layout.addWidget(cb)
+
     viewer.page_nav = ImageNavBar(viewer.prev_page_action, viewer.next_page_action, focus_image, prefix="P")
     viewer.page_nav.jump_requested.connect(lambda i: viewer.tiles.go_to_page(i))
     viewer.page_nav.setVisible(False)
     viewer.image_nav = ImageNavBar(viewer.prev_image_action, viewer.next_image_action, focus_image)
     viewer.image_nav.jump_requested.connect(viewer.image_list.go_to)
+    corner_layout.addWidget(autoscale_box)
     corner_layout.addWidget(viewer.page_nav)
     corner_layout.addWidget(viewer.image_nav)
     menubar.setCornerWidget(corner, Qt.TopRightCorner)

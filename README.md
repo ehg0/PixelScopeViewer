@@ -97,6 +97,13 @@ python main.py
 | `Ctrl+Shift+T` | 特徴量表示 |
 
 
+### Auto Scale (メニューバー)
+
+メニューバー右端の **Auto Scale** / **Use Current ROI** のチェックボックスは、表示設定 > 輝度調整の「Auto Scale (min-max)」「Use Current ROI」と連動します。表示設定を開かずに切り替えられ、表示設定を閉じても ON の間は効き続けます。
+
+- **Auto Scale**: 表示中の画像 (タイル比較モードでは active タイル) の最小値・最大値を offset・upper level にする。画像の切り替え・ROI の変更・チャンネルの表示 ON/OFF で計算し直す
+- **Use Current ROI**: 最小値・最大値を編集中の ROI の中で求める
+
 ### ROI一覧
 
 Info > ROI List に、登録したROIの一覧 (R0, R1, … の連番) を表示します。

@@ -35,6 +35,7 @@ class BrightnessDialog(ToolDialog):
     channel_colors_changed = Signal(list)  # channel ごとの QColor
     mode_1ch_changed = Signal(str)
     mode_2ch_changed = Signal(str)
+    autoscale_options_changed = Signal(bool, bool)  # auto scale, use roi
 
     def __init__(
         self,
@@ -73,6 +74,7 @@ class BrightnessDialog(ToolDialog):
         self.tabs.addTab(self.brightness_tab, "輝度調整")
 
         self.brightness_tab.brightness_changed.connect(self.brightness_changed)
+        self.brightness_tab.autoscale_options_changed.connect(self.autoscale_options_changed)
         # colorbar の label 用に channel tab にも brightness を通知する
         self.brightness_tab.brightness_changed.connect(self.channel_tab.on_brightness_for_colorbar)
         self.channel_tab.channels_changed.connect(self.channels_changed)

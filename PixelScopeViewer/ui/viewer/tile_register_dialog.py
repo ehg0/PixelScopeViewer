@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QMessageBox,
     QPushButton,
     QSplitter,
     QVBoxLayout,
@@ -368,10 +367,8 @@ class TileRegisterDialog(QDialog):
         return self._cells[cell][1]
 
     def accept(self):
+        # 空のままでも閉じる（空のページは全タイル空欄で表示する）
         self._store_cells()
-        if not self._pages.has_visible_images():
-            QMessageBox.information(self, "タイルへの画像登録", "表示するタイルに画像が登録されていません。")
-            return
         for page in self._pages.pages:
             page.go_to(page.frame)
         self.result_pages = self._pages

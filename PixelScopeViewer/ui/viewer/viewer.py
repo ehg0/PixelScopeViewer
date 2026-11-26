@@ -403,10 +403,14 @@ class ImageViewer(QMainWindow):
 
     # タイル比較モード
     def toggle_tile_mode(self):
-        """タイル比較モードと 1 枚表示を切り替える。登録がない場合は先に登録 dialog を開く。"""
-        if self.state.tile_mode:
+        """タイル比較モードと 1 枚表示を切り替える。初めてで登録がない場合は先に登録 dialog を開く。
+
+        それ以外は、表示中のページが空でもそのまま入る（全タイル空欄で表示する）。
+        """
+        st = self.state
+        if st.tile_mode:
             self.tiles.exit()
-        elif self.state.tile_layout.has_visible_images() or self.show_tile_register_dialog(enter=False):
+        elif st.tile_initialized or st.tile_pages.has_visible_images() or self.show_tile_register_dialog(enter=False):
             self.tiles.enter()
         self.update_tile_actions()
 
